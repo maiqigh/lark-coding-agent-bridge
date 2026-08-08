@@ -24,6 +24,8 @@ large open-PR backlog and external contributions have not been merged since
 | `fix(run): stop killing agents that are still working after done` | [#228](https://github.com/zarazhangrui/lark-coding-agent-bridge/issues/228) / [#238](https://github.com/zarazhangrui/lark-coding-agent-bridge/issues/238) (issues) | The 2s post-done grace force-stopped agents that were still running background work the user asked for. Grace is now 30s and `preferences.postDoneExitGraceMs`, with `0` = never force-stop. |
 | `feat(card): keep the run card alive during long tool calls` | — | The card only re-rendered on agent events, so a multi-minute tool call froze it on `正在调用工具`, indistinguishable from a dead bridge. Re-renders every 15s after 30s of silence with elapsed time in the footer and summary. |
 
+| `feat(card): surface context compaction instead of going dark` | — | Auto-compaction runs for minutes with no tool in flight, so the card froze and read as a hang. Parses the `system/status` + `compact_boundary` events the bridge was dropping, shows `正在压缩上下文` with elapsed time, and pauses the idle watchdog so a timeout can't shoot a compacting run. |
+
 Dropped on the 0.7.0 rebase: the backported `mentionExemptChats` patch (upstream
 PR #164). Upstream 0.7.0 ships `access.chatRequireMention` (chat_id → bool),
 which covers the same need natively.

@@ -21,6 +21,9 @@ large open-PR backlog and external contributions have not been merged since
 | `feat: configurable description for /new chat groups` | [#220](https://github.com/zarazhangrui/lark-coding-agent-bridge/pull/220) | `preferences.newChatDescription`, so bridge-created groups carry a stable searchable marker. `createBoundChat` already took the parameter; nothing passed it. |
 | `fix(ws): raise the liveness watchdog to 20s and make it configurable` | [#252](https://github.com/zarazhangrui/lark-coding-agent-bridge/issues/252) (issue) | `pingTimeout` was hardcoded at 3s against a 120s server-pushed ping interval, so one lost pong killed a healthy socket and messages arriving mid-reconnect were dropped, not queued. Defaults to 20s, `preferences.wsPingTimeoutSec` clamped to [3, 60]. |
 
+| `fix(run): stop killing agents that are still working after done` | [#228](https://github.com/zarazhangrui/lark-coding-agent-bridge/issues/228) / [#238](https://github.com/zarazhangrui/lark-coding-agent-bridge/issues/238) (issues) | The 2s post-done grace force-stopped agents that were still running background work the user asked for. Grace is now 30s and `preferences.postDoneExitGraceMs`, with `0` = never force-stop. |
+| `feat(card): keep the run card alive during long tool calls` | — | The card only re-rendered on agent events, so a multi-minute tool call froze it on `正在调用工具`, indistinguishable from a dead bridge. Re-renders every 15s after 30s of silence with elapsed time in the footer and summary. |
+
 Dropped on the 0.7.0 rebase: the backported `mentionExemptChats` patch (upstream
 PR #164). Upstream 0.7.0 ships `access.chatRequireMention` (chat_id → bool),
 which covers the same need natively.

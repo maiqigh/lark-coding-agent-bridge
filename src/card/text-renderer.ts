@@ -1,4 +1,5 @@
 import { maskEmails } from './mask-email';
+import { compactionNote } from './run-renderer';
 import type { Block, RunState, ToolEntry } from './run-state';
 import { toolHeaderText } from './tool-render';
 
@@ -19,6 +20,9 @@ export function renderText(state: RunState): string {
     const piece = renderBlock(block);
     if (piece) parts.push(piece);
   }
+
+  const compacted = compactionNote(state);
+  if (compacted) parts.push(compacted);
 
   if (state.terminal === 'interrupted') {
     parts.push('_⏹ 已被中断_');
@@ -54,8 +58,9 @@ function toolLine(tool: ToolEntry): string {
   return `> ${toolHeaderText(tool)}`;
 }
 
-function footerLine(status: 'thinking' | 'tool_running' | 'streaming'): string {
+function footerLine(status: 'thinking' | 'tool_running' | 'streaming' | 'compacting'): string {
   if (status === 'thinking') return '_🧠 正在思考…_';
   if (status === 'tool_running') return '_🧰 正在调用工具…_';
+  if (status === 'compacting') return '_♻️ 正在压缩上下文…_';
   return '_✍️ 正在输出…_';
 }

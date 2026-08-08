@@ -24,7 +24,16 @@ export type AgentEvent =
       threadId?: string;
       terminationReason: 'normal' | 'interrupted' | 'timeout';
     }
-  | { type: 'error'; message: string; terminationReason: 'failed' | 'interrupted' | 'timeout' };
+  | { type: 'error'; message: string; terminationReason: 'failed' | 'interrupted' | 'timeout' }
+  /**
+   * Out-of-band agent status. `compacting` is the one that matters today: the
+   * agent goes fully silent for minutes while it compacts context, with no
+   * tool in flight, so nothing else on the wire distinguishes it from a hang.
+   * `null` clears the status.
+   */
+  | { type: 'status'; status: string | null }
+  /** Context compaction finished — carries what it cost. */
+  | { type: 'compacted'; trigger?: string; preTokens?: number; durationMs?: number };
 
 export const CLAUDE_DEFAULT_PERMISSION_MODE: ClaudePermissionMode = 'bypassPermissions';
 

@@ -107,6 +107,55 @@ describe('run card heartbeat', () => {
     expect(flushed[flushed.length - 1]!.stallMs).toBeUndefined();
   });
 
+  it('beats through a compaction, where no tool is in flight at all', async () => {
+    const flushed: RunState[] = [];
+    const { events, open } = gatedStream(
+      [{ type: 'status', status: 'compacting' }],
+      [{ type: 'compacted', durationMs: 127_405 }, DONE],
+    );
+    const done = processAgentStream(
+      makeHandle(),
+      events,
+      'oc_test',
+      undefined,
+      () => {},
+      async (state) => {
+        flushed.push(state);
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(45_000);
+    const beats = flushed.filter((s) => s.stallMs !== undefined);
+    expect(beats.length).toBeGreaterThan(0);
+    expect(beats.every((s) => s.footer === 'compacting')).toBe(true);
+
+    open();
+    await done;
+  });
+
+  it('does not let the idle watchdog kill a run mid-compaction', async () => {
+    const handle = makeHandle();
+    const { events, open } = gatedStream(
+      [{ type: 'status', status: 'compacting' }],
+      [{ type: 'compacted', durationMs: 127_405 }, DONE],
+    );
+    const done = processAgentStream(
+      handle,
+      events,
+      'oc_test',
+      60_000, // idle timeout shorter than a real compaction
+      () => {},
+      async () => {},
+    );
+
+    await vi.advanceTimersByTimeAsync(150_000);
+    expect(handle.interrupted).toBe(false);
+
+    open();
+    const state = await done;
+    expect(state.terminal).toBe('done');
+  });
+
   it('never beats when the agent keeps producing events', async () => {
     const flushed: RunState[] = [];
     const { events, open } = gatedStream(

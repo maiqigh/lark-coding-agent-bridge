@@ -1600,11 +1600,14 @@ export async function processAgentStream(
   let idleFired = false;
   let timer: NodeJS.Timeout | undefined;
   const inFlightTools = new Set<string>();
+  let compacting = false;
   const armOrPauseIdle = (): void => {
     if (!idleTimeoutMs) return;
     if (timer) clearTimeout(timer);
     timer = undefined;
-    if (inFlightTools.size > 0) return;
+    // Compaction is silence with nothing in flight — exactly what the watchdog
+    // is built to kill, and it routinely runs 2-3 minutes. Pause for it too.
+    if (inFlightTools.size > 0 || compacting) return;
     timer = setTimeout(() => {
       idleFired = true;
       handle.interrupted = true;
@@ -1625,7 +1628,10 @@ export async function processAgentStream(
   let lastEventAt = Date.now();
   const heartbeat = setInterval(() => {
     if (state.terminal !== 'running') return;
-    if (inFlightTools.size === 0) return;
+    // Two silent-but-alive cases: a tool is running, or claude is compacting
+    // context (minutes of silence with nothing in flight). Plain thinking is
+    // excluded — it's short, and a ticking counter there is just noise.
+    if (inFlightTools.size === 0 && state.footer !== 'compacting') return;
     const stallMs = Date.now() - lastEventAt;
     if (stallMs < HEARTBEAT_MIN_STALL_MS) return;
     void flushSerial({ ...state, stallMs }).catch((err) => {
@@ -1653,6 +1659,16 @@ export async function processAgentStream(
       } else if (evt.type === 'tool_result') {
         inFlightTools.delete(evt.id);
         log.info('agent', 'tool-done', { inFlight: inFlightTools.size });
+      } else if (evt.type === 'status') {
+        compacting = evt.status === 'compacting';
+        log.info('agent', 'status', { status: evt.status });
+      } else if (evt.type === 'compacted') {
+        compacting = false;
+        log.info('agent', 'compacted', {
+          trigger: evt.trigger,
+          preTokens: evt.preTokens,
+          durationMs: evt.durationMs,
+        });
       }
       armOrPauseIdle();
 

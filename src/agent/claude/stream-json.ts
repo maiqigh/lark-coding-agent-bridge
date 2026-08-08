@@ -25,6 +25,12 @@ interface ClaudeRawEvent {
     cache_read_input_tokens?: number;
   };
   total_cost_usd?: number;
+  status?: unknown;
+  compact_metadata?: {
+    trigger?: unknown;
+    preTokens?: unknown;
+    durationMs?: unknown;
+  };
 }
 
 export function* translateEvent(raw: unknown): Generator<AgentEvent> {
@@ -37,6 +43,28 @@ export function* translateEvent(raw: unknown): Generator<AgentEvent> {
       sessionId: evt.session_id,
       cwd: evt.cwd,
       model: evt.model,
+    };
+    return;
+  }
+
+  // claude emits `status: "compacting"` when it starts compacting context and
+  // `status: null` when it's done. Nothing else marks that window — no tool is
+  // in flight and no text streams — so without this the card looks hung for
+  // however long compaction takes (observed: 2-3 minutes).
+  if (evt.type === 'system' && evt.subtype === 'status') {
+    const status = evt.status;
+    if (typeof status === 'string') yield { type: 'status', status };
+    else if (status === null) yield { type: 'status', status: null };
+    return;
+  }
+
+  if (evt.type === 'system' && evt.subtype === 'compact_boundary') {
+    const meta = evt.compact_metadata ?? {};
+    yield {
+      type: 'compacted',
+      ...(typeof meta.trigger === 'string' ? { trigger: meta.trigger } : {}),
+      ...(typeof meta.preTokens === 'number' ? { preTokens: meta.preTokens } : {}),
+      ...(typeof meta.durationMs === 'number' ? { durationMs: meta.durationMs } : {}),
     };
     return;
   }

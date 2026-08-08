@@ -14,7 +14,7 @@ export type Block =
   | { kind: 'text'; content: string; streaming: boolean }
   | { kind: 'tool'; tool: ToolEntry };
 
-export type FooterStatus = 'thinking' | 'tool_running' | 'streaming' | null;
+export type FooterStatus = 'thinking' | 'tool_running' | 'streaming' | 'compacting' | null;
 export type Terminal = 'running' | 'done' | 'interrupted' | 'error' | 'idle_timeout';
 
 export interface RunState {
@@ -32,6 +32,9 @@ export interface RunState {
    * events, so without this the card freezes on "正在调用工具" and looks
    * identical to a dead bridge. Never set by `reduce`. */
   stallMs?: number;
+  /** Context compactions seen in this run, and what the last one cost. Kept
+   * after the run ends so the silent minutes have a visible explanation. */
+  compactions?: { count: number; lastPreTokens?: number; lastDurationMs?: number };
 }
 
 export const initialState: RunState = {
@@ -107,6 +110,29 @@ export function reduce(state: RunState, evt: AgentEvent): RunState {
         };
       });
       return { ...state, blocks };
+    }
+
+    case 'status': {
+      if (evt.status === 'compacting') {
+        return { ...state, footer: 'compacting' };
+      }
+      // Any other status (including the null that clears `compacting`) hands
+      // the footer back to the normal flow. 'thinking' is the honest guess:
+      // the agent has the floor again but hasn't produced anything yet.
+      return state.footer === 'compacting' ? { ...state, footer: 'thinking' } : state;
+    }
+
+    case 'compacted': {
+      const prev = state.compactions;
+      return {
+        ...state,
+        footer: state.footer === 'compacting' ? 'thinking' : state.footer,
+        compactions: {
+          count: (prev?.count ?? 0) + 1,
+          ...(evt.preTokens !== undefined ? { lastPreTokens: evt.preTokens } : {}),
+          ...(evt.durationMs !== undefined ? { lastDurationMs: evt.durationMs } : {}),
+        },
+      };
     }
 
     case 'error': {

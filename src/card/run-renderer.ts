@@ -36,6 +36,9 @@ export function renderCard(state: RunState, options: RunCardRenderOptions = {}):
     }
   }
 
+  const compacted = compactionNote(state);
+  if (compacted) elements.push(noteMd(compacted));
+
   if (state.terminal === 'interrupted') {
     elements.push(noteMd('_⏹ 已被中断_'));
   } else if (state.terminal === 'idle_timeout') {
@@ -200,9 +203,37 @@ function footerStatus(status: Exclude<FooterStatus, null>, stallMs?: number): ob
       ? '🧠 正在思考'
       : status === 'tool_running'
         ? '🧰 正在调用工具'
-        : '✍️ 正在输出';
+        : status === 'compacting'
+          ? '♻️ 正在压缩上下文'
+          : '✍️ 正在输出';
   const stall = formatStall(stallMs);
   return noteMd(stall ? `${text} · 已运行 ${stall}` : text);
+}
+
+/**
+ * A line accounting for the minutes compaction ate. Shown after the fact
+ * (and kept on the finished card) so the stall has a visible explanation
+ * instead of reading as "the bot froze for three minutes".
+ */
+export function compactionNote(state: RunState): string {
+  const c = state.compactions;
+  if (!c || c.count < 1) return '';
+  const bits: string[] = [];
+  if (c.lastPreTokens !== undefined) bits.push(`${formatTokens(c.lastPreTokens)} tokens`);
+  if (c.lastDurationMs !== undefined) {
+    const secs = Math.round(c.lastDurationMs / 1000);
+    bits.push(`耗时 ${formatStall(secs * 1000) || `${secs} 秒`}`);
+  }
+  const times = c.count > 1 ? ` ${c.count} 次` : '';
+  return bits.length > 0
+    ? `_已自动压缩上下文${times}（${bits.join('，')}）_`
+    : `_已自动压缩上下文${times}_`;
+}
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(n);
 }
 
 /**
@@ -223,6 +254,10 @@ function summaryText(state: RunState): string {
   if (state.terminal === 'idle_timeout') return '已超时';
   if (state.terminal === 'error') return '出错';
   if (state.terminal === 'done') return '已完成';
+  if (state.footer === 'compacting') {
+    const stall = formatStall(state.stallMs);
+    return stall ? `正在压缩上下文 · 已运行 ${stall}` : '正在压缩上下文';
+  }
   if (state.footer === 'tool_running') {
     const stall = formatStall(state.stallMs);
     return stall ? `正在调用工具 · 已运行 ${stall}` : '正在调用工具';

@@ -175,6 +175,20 @@ export interface AppPreferences {
    * within ~140s, but survives a few lost packets. Range 3-60.
    */
   wsPingTimeoutSec?: number;
+  /**
+   * How long to wait (ms) after the agent reports `done` for its process to
+   * exit on its own before the bridge force-stops it.
+   *
+   * The agent stays alive past `done` when it still has children doing work
+   * the user asked for — a backgrounded build, a monitor loop, a long
+   * `lark-cli` call. Force-stopping it takes those down with it, mid-flight
+   * and silently. Two seconds is nowhere near enough for that case.
+   *
+   * Default 30000. Set `0` to never force-stop: the run is unregistered and
+   * its pool slot released either way, so a lingering agent costs memory but
+   * no capacity. Otherwise clamped to [1000, 600000].
+   */
+  postDoneExitGraceMs?: number;
 }
 
 /**
@@ -300,6 +314,17 @@ export function getWsPingTimeoutSec(cfg: AppConfig): number {
   const raw = cfg.preferences?.wsPingTimeoutSec;
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return 20;
   return Math.min(60, Math.max(3, Math.floor(raw)));
+}
+
+/**
+ * Resolve the post-done exit grace in ms. `0` means "never force-stop" and is
+ * passed through as-is; anything else is clamped to [1000, 600000].
+ */
+export function getPostDoneExitGraceMs(cfg: AppConfig): number {
+  const raw = cfg.preferences?.postDoneExitGraceMs;
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 30_000;
+  if (raw <= 0) return 0;
+  return Math.min(600_000, Math.max(1_000, Math.floor(raw)));
 }
 
 export function getRunIdleTimeoutMs(cfg: AppConfig): number | undefined {

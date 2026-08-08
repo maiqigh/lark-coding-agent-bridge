@@ -41,7 +41,18 @@ export interface RunExecution {
   stop(): Promise<void>;
 }
 
-const DEFAULT_POST_DONE_EXIT_GRACE_MS = 2000;
+/**
+ * How long to wait after `done` for the agent process to exit before forcing
+ * it. The agent commonly outlives `done` because it still has children doing
+ * work the user asked for (a backgrounded build, a monitor loop, an OAuth
+ * wait); force-stopping it kills those too. 30s covers the normal teardown
+ * with room to spare — see `preferences.postDoneExitGraceMs`, and `0` there
+ * disables the force-stop entirely.
+ */
+const DEFAULT_POST_DONE_EXIT_GRACE_MS = 30_000;
+
+/** Reap window after an explicit stop() has already forced the process down. */
+const EXPLICIT_STOP_REAP_MS = 2_000;
 
 export class RunExecutor {
   private readonly agent: AgentAdapter;
@@ -164,6 +175,14 @@ export class RunExecutor {
       this.activeRuns.unregister(input.scopeId, run);
       release();
       if (waitForExit) {
+        // grace 0 = detach: the scope and the pool slot are already released
+        // above, so an agent that keeps running costs memory but no capacity.
+        // Whatever it's still doing (background job, monitor loop) survives.
+        if (this.postDoneExitGraceMs === 0) {
+          const exited = await run.waitForExit(0);
+          if (!exited) log.info('run', 'post-done-detached', { ...dimensions });
+          return;
+        }
         const exited = await run.waitForExit(this.postDoneExitGraceMs);
         if (!exited) {
           log.warn('run', 'post-done-exit-timeout', {
@@ -196,7 +215,11 @@ export class RunExecutor {
       stop: async () => {
         handle.interrupted = true;
         await run.stop();
-        await run.waitForExit(this.postDoneExitGraceMs);
+        // run.stop() already ran the SIGTERM→SIGKILL cascade, so this is just
+        // reaping. It deliberately doesn't use postDoneExitGraceMs: that knob
+        // is about *not* killing an agent that's still working, which is the
+        // opposite of an explicit stop.
+        await run.waitForExit(EXPLICIT_STOP_REAP_MS);
         await cleanup(false);
       },
     };

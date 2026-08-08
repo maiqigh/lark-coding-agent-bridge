@@ -35,6 +35,7 @@ import {
   getCotMessages,
   getMaxConcurrentRuns,
   getMessageReplyMode,
+  getPostDoneExitGraceMs,
   getRunIdleTimeoutMs,
   getShowToolCalls,
   getWsPingTimeoutSec,
@@ -79,6 +80,10 @@ import {
 
 const DEBOUNCE_MS = 600;
 const STREAM_TERMINAL_GRACE_MS = 3000;
+/** How often the run card re-renders while a tool call is in flight. */
+const HEARTBEAT_TICK_MS = 15_000;
+/** Silence below this stays invisible — most tool calls finish well inside it. */
+const HEARTBEAT_MIN_STALL_MS = 30_000;
 const REACTION_CLEANUP_GRACE_MS = 1000;
 
 const BRIDGE_AGENT_INSTRUCTIONS = [
@@ -192,7 +197,12 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   // Concurrency cap — reads `preferences.maxConcurrentRuns` on each acquire,
   // so /config bumps take effect for the next run.
   const pool = new ProcessPool(() => getMaxConcurrentRuns(controls.cfg));
-  const executor = new RunExecutor({ agent, pool, activeRuns });
+  const executor = new RunExecutor({
+    agent,
+    pool,
+    activeRuns,
+    postDoneExitGraceMs: getPostDoneExitGraceMs(cfg),
+  });
 
   // Resolve the App Secret to plaintext. The config field can be a literal
   // string, a "${VAR}" template, or a {source, id} SecretRef referencing
@@ -1563,6 +1573,16 @@ async function processAgentStream(
   const runStart = Date.now();
   let state: RunState = initialState;
 
+  // Flushes must not overlap: the heartbeat below fires on a timer, so without
+  // a chain it can interleave with the event loop's own flush and reorder card
+  // updates (a stale heartbeat frame landing after a newer real one).
+  let flushChain: Promise<void> = Promise.resolve();
+  const flushSerial = (next: RunState): Promise<void> => {
+    const run = (): Promise<void> => flush(next);
+    flushChain = flushChain.then(run, run);
+    return flushChain;
+  };
+
   // Idle watchdog: claude going silent for `idleTimeoutMs` is treated as
   // "presumed hung", we stop() and surface a timeout marker on the card.
   //
@@ -1596,9 +1616,30 @@ async function processAgentStream(
   };
   armOrPauseIdle();
 
+  // Heartbeat: a long tool call (a build, a monitor loop, an OAuth wait)
+  // produces no events for minutes, and the card only re-renders on events —
+  // so it freezes on "正在调用工具" and is indistinguishable from a dead
+  // bridge. Re-render on a timer while a tool is in flight, showing how long
+  // it's been running. Purely cosmetic: the canonical `state` is untouched,
+  // the heartbeat renders a derived copy.
+  let lastEventAt = Date.now();
+  const heartbeat = setInterval(() => {
+    if (state.terminal !== 'running') return;
+    if (inFlightTools.size === 0) return;
+    const stallMs = Date.now() - lastEventAt;
+    if (stallMs < HEARTBEAT_MIN_STALL_MS) return;
+    void flushSerial({ ...state, stallMs }).catch((err) => {
+      log.warn('card', 'heartbeat-flush-failed', {
+        scope,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    });
+  }, HEARTBEAT_TICK_MS);
+
   try {
     for await (const evt of events) {
       if (handle.interrupted) break;
+      lastEventAt = Date.now();
 
       // Track tool flight before re-arming the idle timer so the arm step
       // sees the correct set size. tool_use opens a window; tool_result
@@ -1640,7 +1681,7 @@ async function processAgentStream(
       if (state.footer !== prevFooter || state.terminal !== prevTerminal) {
         log.info('card', 'transition', { footer: state.footer, terminal: state.terminal });
       }
-      await flush(state);
+      await flushSerial(state);
       // Stop iterating as soon as we have a terminal state. Some claude
       // versions don't close stdout immediately after the result event, which
       // would leave the for-await waiting forever otherwise.
@@ -1648,6 +1689,7 @@ async function processAgentStream(
     }
   } finally {
     if (timer) clearTimeout(timer);
+    clearInterval(heartbeat);
   }
 
   // If state already reached a terminal event (done/error/etc.) before the
@@ -1665,7 +1707,7 @@ async function processAgentStream(
   }
   log.info('card', 'final', { scope, terminal: state.terminal, interrupted: handle.interrupted });
   reportMetric('run_e2e_ms', Date.now() - runStart, { terminal: state.terminal });
-  await flush(state);
+  await flushSerial(state);
   if (handle.interrupted) {
     await handle.run.stop();
   }

@@ -48,7 +48,7 @@ export function renderCard(state: RunState, options: RunCardRenderOptions = {}):
   }
 
   if (state.terminal === 'running') {
-    if (state.footer) elements.push(footerStatus(state.footer));
+    if (state.footer) elements.push(footerStatus(state.footer, state.stallMs));
     elements.push(stopButton(options));
   }
 
@@ -194,14 +194,28 @@ function stopButton(options: RunCardRenderOptions): object {
   };
 }
 
-function footerStatus(status: Exclude<FooterStatus, null>): object {
+function footerStatus(status: Exclude<FooterStatus, null>, stallMs?: number): object {
   const text =
     status === 'thinking'
       ? '🧠 正在思考'
       : status === 'tool_running'
         ? '🧰 正在调用工具'
         : '✍️ 正在输出';
-  return noteMd(text);
+  const stall = formatStall(stallMs);
+  return noteMd(stall ? `${text} · 已运行 ${stall}` : text);
+}
+
+/**
+ * Elapsed-time suffix for the heartbeat re-render. Returns '' when there's
+ * nothing worth showing, so the footer stays as-is on a responsive run.
+ */
+function formatStall(stallMs?: number): string {
+  if (typeof stallMs !== 'number' || !Number.isFinite(stallMs) || stallMs < 1000) return '';
+  const total = Math.floor(stallMs / 1000);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  if (mins === 0) return `${secs} 秒`;
+  return secs === 0 ? `${mins} 分` : `${mins} 分 ${secs} 秒`;
 }
 
 function summaryText(state: RunState): string {
@@ -209,7 +223,10 @@ function summaryText(state: RunState): string {
   if (state.terminal === 'idle_timeout') return '已超时';
   if (state.terminal === 'error') return '出错';
   if (state.terminal === 'done') return '已完成';
-  if (state.footer === 'tool_running') return '正在调用工具';
+  if (state.footer === 'tool_running') {
+    const stall = formatStall(state.stallMs);
+    return stall ? `正在调用工具 · 已运行 ${stall}` : '正在调用工具';
+  }
   if (state.footer === 'streaming') return '正在输出';
   return '思考中';
 }

@@ -27,6 +27,11 @@ export interface RunState {
   /** Set when terminal === 'idle_timeout' — how long claude was idle before
    * the watchdog gave up (so the message can say "N 分钟无响应"). */
   idleTimeoutMinutes?: number;
+  /** How long the agent has been silent, in ms. Set only by the heartbeat
+   * re-render while a tool call is in flight — a long tool call produces no
+   * events, so without this the card freezes on "正在调用工具" and looks
+   * identical to a dead bridge. Never set by `reduce`. */
+  stallMs?: number;
 }
 
 export const initialState: RunState = {

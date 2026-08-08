@@ -4,11 +4,25 @@ Upstream is <https://github.com/zarazhangrui/lark-coding-agent-bridge>. It has a
 large open-PR backlog and external contributions have not been merged since
 2026-07-16, so we ship our own build instead of waiting.
 
+## Remotes
+
+| Remote | Where | Role |
+| --- | --- | --- |
+| `mb` | `git.makeblock.com/makeblock-devops/lark-channel-bridge` | **Canonical.** What we maintain and release from. |
+| `origin` | `github.com/zarazhangrui/feishu-claude-code-bridge` | Upstream. Read-only; we fetch from it to rebase. |
+| `fork` | `github.com/maiqigh/lark-coding-agent-bridge` | Only for opening PRs against upstream. |
+
+Upstream is MIT (`LICENSE`), so the internal copy is fine as long as the
+license and copyright stay in the tree.
+
 ## Branch layout
 
+- `mb/mb-main` — what we ship, and the project's default branch. Upstream `main`
+  plus a small stack of our commits, each self-contained so it can be rebased or
+  dropped independently.
+- `mb/upstream-main` — a mirror of upstream `main` at the point we last rebased,
+  so the internal repo alone is enough to see what's ours.
 - `origin/main` — upstream, read-only for us.
-- `mb-main` — what we ship. Upstream `main` plus a small stack of our commits,
-  each self-contained so it can be rebased or dropped independently.
 - `fix/*`, `feat/*` — the same commits, kept as single-commit branches for the
   upstream PRs. Keep these alive: if a PR is merged, drop the commit from
   `mb-main` on the next rebase instead of carrying it forever.
@@ -37,6 +51,8 @@ git fetch origin
 git rebase origin/main mb-main      # drop commits that upstream has merged
 pnpm install --frozen-lockfile
 pnpm typecheck && pnpm test && pnpm build
+git push --force-with-lease mb mb-main
+git push mb origin/main:refs/heads/upstream-main --force-with-lease
 ```
 
 `tests/unit/cli/preflight.test.ts` and `tests/integration/cli/secrets-profile.test.ts`

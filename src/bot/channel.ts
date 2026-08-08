@@ -37,6 +37,7 @@ import {
   getMessageReplyMode,
   getRunIdleTimeoutMs,
   getShowToolCalls,
+  getWsPingTimeoutSec,
 } from '../config/schema';
 import type { KeystorePaths } from '../config/keystore';
 import { resolveAppSecret } from '../config/secret-resolver';
@@ -256,9 +257,12 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     },
     // SDK 1.65.0-alpha.3+ knobs.
     wsConfig: {
-      // 3s liveness watchdog: if no inbound message arrives within 3s after
-      // the last ping, SDK presumes connection dead and forces a reconnect.
-      pingTimeout: 3,
+      // Liveness watchdog: if no inbound frame arrives within this window
+      // after the last ping, the SDK presumes the connection dead and forces
+      // a reconnect. The ping interval is server-pushed (120s in practice),
+      // so this must stay well above the round-trip jitter — see
+      // `wsPingTimeoutSec` for why the default is 20s and not 3s.
+      pingTimeout: getWsPingTimeoutSec(cfg),
     },
     // 8s handshake timeout (replaces hardcoded 15s). Fast-fail + fast-retry
     // beats slow-fail in unstable networks.

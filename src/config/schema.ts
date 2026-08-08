@@ -162,6 +162,19 @@ export interface AppPreferences {
    * Range 100-30000; out-of-range values fall back to default.
    */
   agentStopGraceMs?: number;
+  /**
+   * Liveness watchdog window (seconds) for the Feishu WebSocket. After each
+   * ping the SDK waits this long for any inbound frame; nothing arrives and
+   * it terminates the socket and reconnects.
+   *
+   * The ping interval is pushed by the server and is 120s in practice, so a
+   * window of a few seconds means a single dropped ping/pong on an otherwise
+   * healthy idle connection forces a reconnect — and messages that arrive
+   * mid-reconnect are dropped (`policy.denied code=reconnect-in-progress`),
+   * not queued. Default 20s: still detects a genuinely dead connection
+   * within ~140s, but survives a few lost packets. Range 3-60.
+   */
+  wsPingTimeoutSec?: number;
 }
 
 /**
@@ -276,6 +289,17 @@ export function getAgentStopGraceMs(cfg: AppConfig): number {
   const raw = cfg.preferences?.agentStopGraceMs;
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return 5000;
   return Math.min(30_000, Math.max(100, Math.floor(raw)));
+}
+
+/**
+ * Resolve the WS liveness-watchdog window in seconds. Defaults to 20 and
+ * clamps to [3, 60] — below 3s a single lost pong kills healthy sockets,
+ * above 60s a genuinely dead connection lingers past the 120s ping cycle.
+ */
+export function getWsPingTimeoutSec(cfg: AppConfig): number {
+  const raw = cfg.preferences?.wsPingTimeoutSec;
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 20;
+  return Math.min(60, Math.max(3, Math.floor(raw)));
 }
 
 export function getRunIdleTimeoutMs(cfg: AppConfig): number | undefined {
